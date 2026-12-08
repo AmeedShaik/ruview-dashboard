@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b1020">
+<link rel="icon" href="icon-192.png">
+<title>RuView · WiFi Sensing Dashboard</title>
+<style>
+  :root{
+    --bg:#0b1020; --panel:#121a30; --panel2:#18223d; --line:#25314f;
+    --txt:#e6ecff; --mut:#8b97b8; --acc:#4fd1c5; --acc2:#7c9cff;
+    --ok:#3ddc97; --warn:#f6c453; --bad:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 600px at 10% -10%,#1a2550 0,var(--bg) 60%);color:var(--txt);
+       font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
+         background:rgba(11,16,32,.85);position:sticky;top:0;z-index:5;backdrop-filter:blur(6px)}
+  .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-weight:700;
+        background:linear-gradient(135deg,var(--acc),var(--acc2));color:#0b1020}
+  h1{font-size:17px;margin:0} .sub{color:var(--mut);font-size:12px}
+  .spacer{flex:1}
+  .badge{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line)}
+  .live{background:rgba(61,220,151,.15);color:var(--ok);border-color:rgba(61,220,151,.4)}
+  .sim{background:rgba(246,196,83,.15);color:var(--warn);border-color:rgba(246,196,83,.4)}
+  .off{background:rgba(255,107,107,.15);color:var(--bad);border-color:rgba(255,107,107,.4)}
+  main{padding:18px 22px;display:grid;gap:16px;grid-template-columns:repeat(12,1fr)}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+        border-radius:14px;padding:14px 16px;min-width:0}
+  .card h3{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);font-weight:600}
+  .kpi{grid-column:span 2} .kpi .v{font-size:30px;font-weight:700} .kpi .u{color:var(--mut);font-size:13px;margin-left:4px}
+  .kpi .s{color:var(--mut);font-size:12px;margin-top:2px}
+  .w4{grid-column:span 4} .w6{grid-column:span 6} .w8{grid-column:span 8} .w12{grid-column:span 12}
+  canvas{width:100%;display:block}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  .pulse{animation:p 1.4s infinite} @keyframes p{0%{box-shadow:0 0 0 0 rgba(61,220,151,.6)}100%{box-shadow:0 0 0 12px rgba(61,220,151,0)}}
+  .log{max-height:260px;overflow:auto;font-family:Consolas,monospace;font-size:12px}
+  .log div{padding:5px 2px;border-bottom:1px dashed var(--line)}
+  .INFO{color:var(--acc2)} .WARN{color:var(--warn)} .ALERT,.ERROR{color:var(--bad)}
+  .meter{height:8px;border-radius:6px;background:#0d1428;overflow:hidden;margin-top:8px}
+  .meter>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .4s}
+  .legend{display:flex;gap:14px;font-size:12px;color:var(--mut);margin-top:6px}
+  @media (max-width:1200px){.kpi{grid-column:span 4}.w4,.w6,.w8{grid-column:span 12}}
+  @media (max-width:640px){.kpi{grid-column:span 6}}
+  .btn{background:#18223d;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;font:inherit}
+  .btn:hover{border-color:var(--acc)}
+  #setBox{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:20;place-items:center}
+  #setBox.show{display:grid}
+  #setBox .card{width:min(460px,92vw)}
+  #setBox label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}
+  #setBox input,#setBox select{width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:#0d1428;color:var(--txt);font:inherit}
+  .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+  .hint{color:var(--mut);font-size:12px;margin-top:8px}
+  @media (max-width:640px){header{flex-wrap:wrap}.sub#node{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">π</div>
+  <div><h1>RuView WiFi Sensing Dashboard</h1><div class="sub">Presence · Vitals · Motion · CSI · Pose — camera-free</div></div>
+  <div class="spacer"></div>
+  <span class="sub" id="node">Node: —</span>
+  <span class="badge" id="srcBadge">CONNECTING…</span>
+  <span class="sub" id="clock">--:--:--</span>
+  <button class="btn" type="button" id="setBtn">⚙ Settings</button>
+</header>
+
+<main>
+  <div class="card kpi"><h3>Presence</h3><div class="v" id="presence">—</div><div class="s" id="activity">Activity: —</div></div>
+  <div class="card kpi"><h3>People</h3><div class="v" id="count">—</div><div class="s">in sensing zone</div></div>
+  <div class="card kpi"><h3>Breathing</h3><div><span class="v" id="br">—</span><span class="u">bpm</span></div><div class="s" id="brS">normal 8–25</div></div>
+  <div class="card kpi"><h3>Heart rate</h3><div><span class="v" id="hr">—</span><span class="u">bpm</span></div><div class="s" id="hrS">normal 45–120</div></div>
+  <div class="card kpi"><h3>Motion</h3><div class="v" id="motion">—</div><div class="meter"><i id="motionBar"></i></div></div>
+  <div class="card kpi"><h3>Signal RSSI</h3><div><span class="v" id="rssi">—</span><span class="u">dBm</span></div><div class="s" id="upd">updated —</div></div>
+
+  <div class="card w8"><h3>Vital signs trend</h3><canvas id="vitals" height="230"></canvas>
+    <div class="legend"><span><i class="dot" style="background:#4fd1c5"></i>Breathing (bpm)</span><span><i class="dot" style="background:#ff6b9a"></i>Heart rate (bpm)</span></div></div>
+  <div class="card w4"><h3>Pose estimate (17 keypoints)</h3><canvas id="pose" height="270"></canvas></div>
+
+  <div class="card w6"><h3>CSI amplitude · subcarriers</h3><canvas id="csi" height="200"></canvas></div>
+  <div class="card w6"><h3>Motion &amp; occupancy</h3><canvas id="mot" height="200"></canvas>
+    <div class="legend"><span><i class="dot" style="background:#7c9cff"></i>Motion level</span><span><i class="dot" style="background:#f6c453"></i>Person count</span></div></div>
+
+  <div class="card w12"><h3>Event log</h3><div class="log" id="log"><div>Waiting for data…</div></div></div>
+</main>
+
+<div id="setBox"><div class="card">
+  <h3>Connection settings</h3>
+  <label for="mode">Data source</label>
+  <select id="mode">
+    <option value="demo">Demo (simulated data in the browser)</option>
+    <option value="server">Live - my RuView Python server</option>
+  </select>
+  <label for="url">Server WebSocket URL</label>
+  <input id="url" placeholder="wss://xxxx.trycloudflare.com/ws  or  ws://192.168.1.10:8050/ws">
+  <div class="hint">Page opened over https:// (GitHub Pages / APK) → use a <b>wss://</b> tunnel URL. Page opened over http:// on your Wi-Fi → ws://PC-IP:8050/ws works.</div>
+  <div class="row"><button class="btn" type="button" id="cancelBtn">Cancel</button><button class="btn" type="button" id="saveBtn" style="border-color:var(--acc)">Save &amp; connect</button></div>
+</div></div>
+<script>
+const $ = id => document.getElementById(id);
+const DPR = window.devicePixelRatio || 1;
+
+function prep(cv){
+  const w = cv.clientWidth, h = cv.getAttribute('height')*1;
+  if (cv.width !== w*DPR){ cv.width = w*DPR; cv.height = h*DPR; cv.style.height = h+'px'; }
+  const g = cv.getContext('2d'); g.setTransform(DPR,0,0,DPR,0,0); g.clearRect(0,0,w,h);
+  return [g,w,h];
+}
+function grid(g,w,h,pad){
+  g.strokeStyle='#25314f'; g.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=pad+(h-2*pad)*i/4; g.beginPath(); g.moveTo(pad,y); g.lineTo(w-6,y); g.stroke();}
+}
+function lineChart(cv, series, opts={}){
+  const [g,w,h] = prep(cv); const pad=28; grid(g,w,h,pad);
+  const all = series.flatMap(s=>s.data.map(p=>p.v));
+  if(!all.length){ g.fillStyle='#8b97b8'; g.fillText('No data yet',w/2-30,h/2); return; }
+  let mn = opts.min ?? Math.min(...all), mx = opts.max ?? Math.max(...all);
+  if (mx-mn < 1e-6){ mx+=1; mn-=1; }
+  g.fillStyle='#8b97b8'; g.font='11px Segoe UI';
+  for(let i=0;i<=4;i++){ const v = mx-(mx-mn)*i/4; g.fillText(v.toFixed(opts.dec??0),2,pad+(h-2*pad)*i/4+4); }
+  series.forEach(s=>{
+    const n=s.data.length; if(n<2) return;
+    g.strokeStyle=s.color; g.lineWidth=2; g.beginPath();
+    s.data.forEach((p,i)=>{ const x=pad+(w-pad-6)*i/(n-1), y=pad+(h-2*pad)*(1-(p.v-mn)/(mx-mn)); i?g.lineTo(x,y):g.moveTo(x,y); });
+    g.stroke();
+    if(s.fill){ g.lineTo(w-6,h-pad); g.lineTo(pad,h-pad); g.closePath(); g.fillStyle=s.fill; g.fill(); }
+  });
+  const last = series[0].data; if(last.length){ g.fillStyle='#8b97b8'; g.fillText(last[0].t,pad,h-8); g.fillText(last[last.length-1].t,w-60,h-8); }
+}
+function barChart(cv, arr){
+  const [g,w,h] = prep(cv); const pad=20; grid(g,w,h,pad);
+  if(!arr.length){ g.fillStyle='#8b97b8'; g.fillText('No CSI data in feed',w/2-50,h/2); return; }
+  const mx = Math.max(...arr,1), bw=(w-pad-6)/arr.length;
+  arr.forEach((v,i)=>{
+    const bh=(h-2*pad)*v/mx, x=pad+i*bw, y=h-pad-bh;
+    const grd=g.createLinearGradient(0,y,0,h-pad); grd.addColorStop(0,'#4fd1c5'); grd.addColorStop(1,'#7c9cff33');
+    g.fillStyle=grd; g.fillRect(x,y,Math.max(1,bw-1),bh);
+  });
+  g.fillStyle='#8b97b8'; g.font='11px Segoe UI'; g.fillText(`${arr.length} subcarriers · max ${mx.toFixed(1)}`,pad,14);
+}
+const BONES=[[0,1],[0,2],[1,3],[2,4],[5,6],[5,7],[7,9],[6,8],[8,10],[5,11],[6,12],[11,12],[11,13],[13,15],[12,14],[14,16]];
+function drawPose(cv, kps){
+  const [g,w,h] = prep(cv);
+  g.strokeStyle='#25314f'; g.strokeRect(0.5,0.5,w-1,h-1);
+  if(!kps || !kps.length){ g.fillStyle='#8b97b8'; g.fillText('No person / no pose data',w/2-62,h/2); return; }
+  const pts = kps.map(k => Array.isArray(k) ? {x:k[0],y:k[1],score:k[2]??1} : k);
+  const norm = pts.every(p=>p.x<=1.5 && p.y<=1.5);
+  const xs=pts.map(p=>p.x), ys=pts.map(p=>p.y);
+  const mnx=Math.min(...xs), mxx=Math.max(...xs), mny=Math.min(...ys), mxy=Math.max(...ys);
+  const P = p => norm ? [p.x*w, p.y*h] :
+     [w*0.15 + (p.x-mnx)/(mxx-mnx||1)*w*0.7, h*0.08 + (p.y-mny)/(mxy-mny||1)*h*0.84];
+  g.lineWidth=3; g.strokeStyle='#4fd1c5';
+  BONES.forEach(([a,b])=>{ if(pts[a]&&pts[b]){ const [x1,y1]=P(pts[a]),[x2,y2]=P(pts[b]); g.beginPath(); g.moveTo(x1,y1); g.lineTo(x2,y2); g.stroke(); }});
+  pts.forEach(p=>{ const [x,y]=P(p); g.fillStyle=(p.score??1)>0.5?'#7c9cff':'#8b97b8'; g.beginPath(); g.arc(x,y,4,0,7); g.fill(); });
+}
+
+function fmt(v,d=1){ return (v===null||v===undefined)?'—':(+v).toFixed(d); }
+let ALERTS = {breathing_low:8,breathing_high:25,heart_low:45,heart_high:120};
+
+
+function render(s){
+  const b=$('srcBadge');
+  if(s.stale || !s.connected){ b.className='badge off'; b.textContent = s.is_simulated?'SIMULATED · STALE':'NO DATA / DISCONNECTED'; }
+  else if(s.is_simulated){ b.className='badge sim'; b.textContent= s.source==='demo'?'DEMO · SIMULATED':'SIMULATED DATA'; }
+  else { b.className='badge live'; b.textContent='LIVE · '+s.source.toUpperCase(); }
+  $('node').textContent='Node: '+(s.node_id||'—');
+
+  const pres=s.presence;
+  $('presence').innerHTML = pres===null?'—': pres ? '<span class="dot pulse" style="background:#3ddc97"></span>Occupied' : '<span class="dot" style="background:#8b97b8"></span>Empty';
+  $('activity').textContent='Activity: '+(s.activity||'—');
+  $('count').textContent = s.person_count ?? '—';
+  $('br').textContent=fmt(s.breathing_rate); $('hr').textContent=fmt(s.heart_rate,0);
+  const brOk = s.breathing_rate==null || (s.breathing_rate>=ALERTS.breathing_low && s.breathing_rate<=ALERTS.breathing_high);
+  const hrOk = s.heart_rate==null || (s.heart_rate>=ALERTS.heart_low && s.heart_rate<=ALERTS.heart_high);
+  $('br').style.color = brOk?'':'var(--bad)'; $('hr').style.color = hrOk?'':'var(--bad)';
+  $('brS').textContent = brOk?`normal ${ALERTS.breathing_low}–${ALERTS.breathing_high}`:'OUT OF RANGE';
+  $('hrS').textContent = hrOk?`normal ${ALERTS.heart_low}–${ALERTS.heart_high}`:'OUT OF RANGE';
+  const m = s.motion_level; $('motion').textContent = fmt(m,2);
+  $('motionBar').style.width = m==null?'0%':Math.min(100,m*100)+'%';
+  $('rssi').textContent=fmt(s.rssi);
+  $('upd').textContent = s.last_update ? 'updated '+new Date(s.last_update*1000).toLocaleTimeString() : 'updated —';
+
+  lineChart($('vitals'),[
+    {data:s.history.breathing_rate||[],color:'#4fd1c5',fill:'rgba(79,209,197,.08)'},
+    {data:s.history.heart_rate||[],color:'#ff6b9a'}]);
+  lineChart($('mot'),[
+    {data:s.history.motion_level||[],color:'#7c9cff',fill:'rgba(124,156,255,.10)'},
+    {data:s.history.person_count||[],color:'#f6c453'}],{min:0,dec:1});
+  barChart($('csi'), s.csi_amplitude||[]);
+  drawPose($('pose'), s.keypoints);
+
+  $('log').innerHTML = (s.events||[]).map(e=>`<div><span style="color:#8b97b8">${e.ts}</span> <b class="${e.level}">${e.level}</b> ${e.msg}</div>`).join('') || '<div>No events</div>';
+}
+
+// ---------------- connection / demo engine ----------------
+const CFG = { mode: localStorage.getItem('rv_mode')||'demo', url: localStorage.getItem('rv_url')||'' };
+let ws=null, demoTimer=null, retryTimer=null;
+
+// Browser-side simulator (same JSON shape as server.py /ws)
+const BASE_POSE=[[.50,.15],[.48,.13],[.52,.13],[.46,.14],[.54,.14],[.42,.25],[.58,.25],[.38,.38],[.62,.38],[.36,.50],[.64,.50],[.45,.52],[.55,.52],[.44,.70],[.56,.70],[.44,.88],[.56,.88]];
+const H={breathing_rate:[],heart_rate:[],motion_level:[],person_count:[]}; const EV=[]; let occ=true, prevOcc=null; const t0=Date.now();
+function ev(level,msg){ EV.unshift({ts:new Date().toLocaleTimeString([], {hour12:false}),level,msg}); EV.length=Math.min(EV.length,30); }
+function demoTick(){
+  const t=(Date.now()-t0)/1000, r=(a,b)=>a+Math.random()*(b-a);
+  if(Math.random()<0.01) occ=!occ;
+  const walk=.5+.5*Math.sin(t/7), motion=occ?Math.max(0,walk*.8+r(-.05,.05)):r(0,.03);
+  const s={source:'demo',is_simulated:true,connected:true,stale:false,last_update:Date.now()/1000,node_id:'DEMO-BROWSER',
+    presence:occ, person_count:occ?(walk<.8?1:2):0,
+    breathing_rate:occ?+(14+2*Math.sin(t/20)+r(-.4,.4)).toFixed(1):null,
+    heart_rate:occ?+(72+5*Math.sin(t/30)+r(-1.5,1.5)).toFixed(1):null,
+    motion_level:+motion.toFixed(3), activity:occ?(motion>.6?'walking':motion>.15?'sitting':'still'):'empty',
+    rssi:+(-52+r(-3,3)).toFixed(1),
+    csi_amplitude:Array.from({length:64},(_,i)=>20+8*Math.sin(i/6+t*1.3)+motion*10*Math.random()),
+    keypoints:occ?BASE_POSE.map(([x,y],i)=>({x:x+.02*Math.sin(t*2)*(i>4?1:.5),y:y+.005*Math.sin(t*3+i),score:.9})):[]};
+  if(occ!==prevOcc){ ev('INFO', occ?'Presence detected (demo)':'Room is now empty (demo)'); prevOcc=occ; }
+  const ts=new Date().toLocaleTimeString([], {hour12:false});
+  for(const k in H){ if(s[k]!=null){ H[k].push({t:ts,v:s[k]}); if(H[k].length>240) H[k].shift(); } }
+  s.history=H; s.events=EV; render(s);
+}
+function stopAll(){ clearInterval(demoTimer); clearTimeout(retryTimer); if(ws){ ws.onclose=null; ws.close(); ws=null; } }
+function offline(msg){ const b=$('srcBadge'); b.className='badge off'; b.textContent=msg; }
+function connect(){
+  stopAll();
+  if(CFG.mode==='demo' || !CFG.url){ if(CFG.mode!=='demo') offline('SET SERVER URL'); else { ev('INFO','Demo mode - synthetic data, not from RuView hardware'); demoTick(); demoTimer=setInterval(demoTick,500);} return; }
+  if(location.protocol==='https:' && CFG.url.startsWith('ws://')){ offline('USE wss:// ON HTTPS PAGE'); return; }
+  try{ ws=new WebSocket(CFG.url); }catch(e){ offline('BAD URL'); return; }
+  ws.onmessage=e=>{ try{ render(JSON.parse(e.data)); }catch(err){ console.error(err); } };
+  ws.onclose=()=>{ offline('SERVER OFFLINE · RETRYING'); retryTimer=setTimeout(connect,3000); };
+}
+// settings dialog
+$('setBtn').addEventListener('click',()=>{ $('mode').value=CFG.mode; $('url').value=CFG.url; $('setBox').classList.add('show'); });
+$('cancelBtn').addEventListener('click',()=>$('setBox').classList.remove('show'));
+$('saveBtn').addEventListener('click',()=>{
+  CFG.mode=$('mode').value; let u=$('url').value.trim();
+  if(u && !/^wss?:\/\//.test(u)){ u=u.replace(/^https?:\/\//,''); u=(location.protocol==='https:'?'wss://':'ws://')+u; }
+  if(u && !/\/ws$/.test(u)) u=u.replace(/\/$/,'')+'/ws';
+  CFG.url=u; localStorage.setItem('rv_mode',CFG.mode); localStorage.setItem('rv_url',u);
+  $('setBox').classList.remove('show'); connect();
+});
+connect();
+setInterval(()=>$('clock').textContent=new Date().toLocaleTimeString(),1000);
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
